@@ -35,7 +35,7 @@ class CryptoDataMonitorApp extends StatelessWidget {
             brightness: Brightness.light,
             colorSchemeSeed: Colors.blue,
             scaffoldBackgroundColor: const Color(0xFFF8F9FA),
-            cardTheme: CardTheme(
+            cardTheme: CardThemeData(
               elevation: 1,
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
             ),
@@ -45,7 +45,7 @@ class CryptoDataMonitorApp extends StatelessWidget {
             brightness: Brightness.dark,
             colorSchemeSeed: Colors.blue,
             scaffoldBackgroundColor: const Color(0xFF121212),
-            cardTheme: CardTheme(
+            cardTheme: CardThemeData(
               color: const Color(0xFF1E1E1E),
               elevation: 2,
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
