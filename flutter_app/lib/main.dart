@@ -6,7 +6,15 @@ import 'models/cryptoquant_model.dart';
 import 'logic/market_signal_engine.dart';
 import 'widgets/btc_price_chart.dart';
 
-void main() {
+final ValueNotifier<ThemeMode> themeNotifier = ValueNotifier(ThemeMode.dark);
+
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    final isDark = prefs.getBool('is_dark_mode') ?? true;
+    themeNotifier.value = isDark ? ThemeMode.dark : ThemeMode.light;
+  } catch (_) {}
   runApp(const CryptoDataMonitorApp());
 }
 
@@ -15,14 +23,37 @@ class CryptoDataMonitorApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      debugShowCheckedModeBanner: false,
-      title: 'CryptDM',
-      theme: ThemeData(
-        useMaterial3: true,
-        colorSchemeSeed: Colors.blue,
-      ),
-      home: const CryptoQuantDashboard(),
+    return ValueListenableBuilder<ThemeMode>(
+      valueListenable: themeNotifier,
+      builder: (_, ThemeMode currentMode, __) {
+        return MaterialApp(
+          debugShowCheckedModeBanner: false,
+          title: 'CryptDM',
+          themeMode: currentMode,
+          theme: ThemeData(
+            useMaterial3: true,
+            brightness: Brightness.light,
+            colorSchemeSeed: Colors.blue,
+            scaffoldBackgroundColor: const Color(0xFFF8F9FA),
+            cardTheme: CardTheme(
+              elevation: 1,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+          ),
+          darkTheme: ThemeData(
+            useMaterial3: true,
+            brightness: Brightness.dark,
+            colorSchemeSeed: Colors.blue,
+            scaffoldBackgroundColor: const Color(0xFF121212),
+            cardTheme: CardTheme(
+              color: const Color(0xFF1E1E1E),
+              elevation: 2,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+          ),
+          home: const CryptoQuantDashboard(),
+        );
+      },
     );
   }
 }
@@ -59,6 +90,15 @@ class _CryptoQuantDashboardState extends State<CryptoQuantDashboard> {
         _isInitialized = true;
       });
     }
+  }
+
+  Future<void> _toggleTheme() async {
+    final newMode = themeNotifier.value == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark;
+    themeNotifier.value = newMode;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('is_dark_mode', newMode == ThemeMode.dark);
+    } catch (_) {}
   }
 
   Future<void> _loadLocalData() async {
@@ -192,17 +232,6 @@ class _CryptoQuantDashboardState extends State<CryptoQuantDashboard> {
     }
   }
 
-  void _showSettingsDialog() async {
-    final urlController = TextEditingController(text: CryptoQuantApiService.baseUrl);
-
-    showDialog(
-      context: context,
-      builder: (context) {
-        return AlertDialog;
-      },
-    );
-  }
-
   Widget _buildSettingsDialog() {
     final urlController = TextEditingController(text: CryptoQuantApiService.baseUrl);
     return AlertDialog(
@@ -277,6 +306,17 @@ class _CryptoQuantDashboardState extends State<CryptoQuantDashboard> {
         title: const Text('CryptDM', style: TextStyle(fontWeight: FontWeight.bold)),
         centerTitle: true,
         actions: [
+          ValueListenableBuilder<ThemeMode>(
+            valueListenable: themeNotifier,
+            builder: (_, mode, __) {
+              final isDark = mode == ThemeMode.dark;
+              return IconButton(
+                icon: Icon(isDark ? Icons.wb_sunny_outlined : Icons.nightlight_round),
+                onPressed: _toggleTheme,
+                tooltip: isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode',
+              );
+            },
+          ),
           IconButton(
             icon: const Icon(Icons.settings_outlined),
             onPressed: _openSettings,
@@ -656,7 +696,7 @@ class _CryptoQuantDashboardState extends State<CryptoQuantDashboard> {
   Widget _buildSignalCard(MarketSignalResult r) {
     Color col = _getSigCol(r.signal);
     return Card(
-      color: col.withOpacity(0.1),
+      color: col.withOpacity(0.12),
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
@@ -678,7 +718,7 @@ class _CryptoQuantDashboardState extends State<CryptoQuantDashboard> {
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     const Text('QUANT CONFLUENCE SCORE', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 0.5)),
-                    Text('${r.score}/100', style: TextStyle(fontSize: 13, fontWeight: FontWeight.extrabold, color: col)),
+                    Text('${r.score}/100', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: col)),
                   ],
                 ),
                 const SizedBox(height: 6),
