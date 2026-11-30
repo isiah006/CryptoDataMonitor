@@ -37,6 +37,7 @@ class CryptoQuantDashboard extends StatefulWidget {
 class _CryptoQuantDashboardState extends State<CryptoQuantDashboard> {
   CryptoQuantModel? previousSnapshot;
   CryptoQuantModel? currentSnapshot;
+  List<CryptoQuantModel> snapshotHistory = [];
   MarketSignalResult? signalResult;
 
   bool _isInitialized = false;
@@ -65,6 +66,14 @@ class _CryptoQuantDashboardState extends State<CryptoQuantDashboard> {
       final prefs = await SharedPreferences.getInstance();
       final currentJson = prefs.getString('current_snapshot');
       final previousJson = prefs.getString('previous_snapshot');
+      final historyListJson = prefs.getStringList('snapshot_history_list') ?? [];
+
+      List<CryptoQuantModel> historyList = [];
+      for (var str in historyListJson) {
+        try {
+          historyList.add(CryptoQuantModel.fromJson(jsonDecode(str)));
+        } catch (_) {}
+      }
 
       if (currentJson != null) {
         final currentData = CryptoQuantModel.fromJson(jsonDecode(currentJson));
@@ -76,12 +85,14 @@ class _CryptoQuantDashboardState extends State<CryptoQuantDashboard> {
         final signal = MarketSignalEngine.analyze(
           current: currentData,
           previous: previousData,
+          history: historyList,
         );
 
         if (mounted) {
           setState(() {
             currentSnapshot = currentData;
             previousSnapshot = previousData;
+            snapshotHistory = historyList;
             signalResult = signal;
           });
         }
@@ -89,26 +100,6 @@ class _CryptoQuantDashboardState extends State<CryptoQuantDashboard> {
     } catch (e) {
       debugPrint('Local load error: $e');
     }
-  }
-
-  Future<void> _syncCache() async {
-    try {
-      final cachedData = await CryptoQuantApiService.getCachedBTCData();
-      if (cachedData != null && mounted) {
-        if (currentSnapshot == null || cachedData.timestamp != currentSnapshot!.timestamp) {
-          final signal = MarketSignalEngine.analyze(
-            current: cachedData,
-            previous: currentSnapshot,
-          );
-          setState(() {
-            previousSnapshot = currentSnapshot;
-            currentSnapshot = cachedData;
-            signalResult = signal;
-          });
-          _saveToLocal();
-        }
-      }
-    } catch (_) {}
   }
 
   Future<void> _saveToLocal() async {
@@ -120,6 +111,18 @@ class _CryptoQuantDashboardState extends State<CryptoQuantDashboard> {
       if (previousSnapshot != null) {
         await prefs.setString('previous_snapshot', jsonEncode(previousSnapshot!.toJson()));
       }
+
+      List<CryptoQuantModel> historyList = List.from(snapshotHistory);
+      if (currentSnapshot != null) {
+        if (!historyList.any((x) => x.timestamp == currentSnapshot!.timestamp)) {
+          historyList.insert(0, currentSnapshot!);
+        }
+      }
+      if (historyList.length > 5) {
+        historyList = historyList.sublist(0, 5);
+      }
+      final historyJsonStrings = historyList.map((x) => jsonEncode(x.toJson())).toList();
+      await prefs.setStringList('snapshot_history_list', historyJsonStrings);
     } catch (e) {
       debugPrint('Save error: $e');
     }
@@ -134,6 +137,7 @@ class _CryptoQuantDashboardState extends State<CryptoQuantDashboard> {
         setState(() {
           currentSnapshot = null;
           previousSnapshot = null;
+          snapshotHistory = [];
           signalResult = null;
           _error = null;
         });
@@ -150,10 +154,19 @@ class _CryptoQuantDashboardState extends State<CryptoQuantDashboard> {
     });
 
     try {
+      if (currentSnapshot != null) {
+        snapshotHistory.removeWhere((x) => x.timestamp == currentSnapshot!.timestamp);
+        snapshotHistory.insert(0, currentSnapshot!);
+        if (snapshotHistory.length > 5) {
+          snapshotHistory = snapshotHistory.sublist(0, 5);
+        }
+      }
+
       final newData = await CryptoQuantApiService.getBTCData();
       final newSignal = MarketSignalEngine.analyze(
         current: newData,
         previous: currentSnapshot,
+        history: snapshotHistory,
       );
 
       if (mounted) {
@@ -179,60 +192,81 @@ class _CryptoQuantDashboardState extends State<CryptoQuantDashboard> {
     }
   }
 
-  void _showSettingsDialog() {
+  void _showSettingsDialog() async {
     final urlController = TextEditingController(text: CryptoQuantApiService.baseUrl);
 
     showDialog(
       context: context,
       builder: (context) {
-        return AlertDialog(
-          title: const Row(
-            children: [
-              Icon(Icons.settings, size: 20),
-              SizedBox(width: 8),
-              Text('Server Connection Settings', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-            ],
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('Backend Server URL:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-              const SizedBox(height: 6),
-              TextField(
-                controller: urlController,
-                decoration: const InputDecoration(
-                  border: OutlineInputBorder(),
-                  hintText: 'e.g. https://cryptodatamonitor-api.onrender.com',
-                  isDense: true,
-                ),
-                style: const TextStyle(fontSize: 13),
-              ),
-              const SizedBox(height: 8),
-              const Text(
-                'Default Local: http://192.168.100.36:3000\nCloud 24/7: Enter your Render / Railway URL',
-                style: TextStyle(fontSize: 11, fontStyle: FontStyle.italic, color: Colors.grey),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('CANCEL'),
-            ),
-            ElevatedButton(
-              onPressed: () async {
-                await CryptoQuantApiService.setCustomBaseUrl(urlController.text);
-                if (mounted) {
-                  Navigator.pop(context);
-                  fetchBTCData();
-                }
-              },
-              child: const Text('SAVE & CONNECT'),
-            ),
-          ],
-        );
+        return AlertDialog;
       },
+    );
+  }
+
+  Widget _buildSettingsDialog() {
+    final urlController = TextEditingController(text: CryptoQuantApiService.baseUrl);
+    return AlertDialog(
+      title: const Row(
+        children: [
+          Icon(Icons.tune),
+          SizedBox(width: 8),
+          Text('Server Settings'),
+        ],
+      ),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('Enter your Render.com Backend URL:'),
+          const SizedBox(height: 8),
+          TextField(
+            controller: urlController,
+            decoration: const InputDecoration(
+              border: OutlineInputBorder(),
+              labelText: 'Server Base URL',
+              hintText: 'https://cryptodatamonitor-backend.onrender.com',
+            ),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            'Default: ${CryptoQuantApiService.defaultBaseUrl}',
+            style: const TextStyle(fontSize: 11, color: Colors.grey),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () async {
+            await CryptoQuantApiService.setCustomBaseUrl('');
+            if (mounted) {
+              Navigator.pop(context);
+              fetchBTCData();
+            }
+          },
+          child: const Text('RESET TO DEFAULT'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('CANCEL'),
+        ),
+        ElevatedButton(
+          onPressed: () async {
+            await CryptoQuantApiService.setCustomBaseUrl(urlController.text);
+            if (mounted) {
+              Navigator.pop(context);
+              fetchBTCData();
+            }
+          },
+          child: const Text('SAVE & CONNECT'),
+        ),
+      ],
+    );
+  }
+
+  void _openSettings() {
+    showDialog(
+      context: context,
+      builder: (_) => _buildSettingsDialog(),
     );
   }
 
@@ -245,7 +279,7 @@ class _CryptoQuantDashboardState extends State<CryptoQuantDashboard> {
         actions: [
           IconButton(
             icon: const Icon(Icons.settings_outlined),
-            onPressed: _showSettingsDialog,
+            onPressed: _openSettings,
             tooltip: 'Server Settings',
           ),
         ],
@@ -273,60 +307,52 @@ class _CryptoQuantDashboardState extends State<CryptoQuantDashboard> {
 
   Widget _buildHeaderActions() {
     return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
         Expanded(
-          child: SizedBox(
-            height: 48,
-            child: ElevatedButton(
-              onPressed: _isLoading ? null : fetchBTCData,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  if (_isLoading)
-                    const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
-                  else
-                    const Icon(Icons.refresh),
-                  const SizedBox(width: 12),
-                  Text(_isLoading ? 'Fetching...' : 'FETCH BTC DATA', style: const TextStyle(fontWeight: FontWeight.bold)),
-                ],
-              ),
+          child: ElevatedButton.icon(
+            onPressed: _isLoading ? null : fetchBTCData,
+            icon: _isLoading
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.refresh),
+            label: Text(_isLoading ? 'FETCHING...' : 'FETCH BTC DATA'),
+            style: ElevatedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(vertical: 12),
             ),
           ),
         ),
-        if (currentSnapshot != null && !_isLoading) ...[
-          const SizedBox(width: 8),
-          IconButton(
-            onPressed: _clearAll,
-            icon: const Icon(Icons.delete_sweep_outlined),
-            style: IconButton.styleFrom(
-              backgroundColor: Theme.of(context).colorScheme.errorContainer.withOpacity(0.2),
-              foregroundColor: Theme.of(context).colorScheme.error,
-            ),
+        const SizedBox(width: 12),
+        OutlinedButton.icon(
+          onPressed: _isLoading ? null : _clearAll,
+          icon: const Icon(Icons.delete_outline, size: 18),
+          label: const Text('CLEAR'),
+          style: OutlinedButton.styleFrom(
+            padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
           ),
-        ],
+        ),
       ],
     );
   }
 
   Widget _buildErrorCard() {
     return Card(
-      color: Theme.of(context).colorScheme.errorContainer.withOpacity(0.3),
+      color: Colors.red.withOpacity(0.1),
       child: Padding(
         padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        child: Row(
           children: [
-            Row(
-              children: [
-                Icon(Icons.wifi_off, size: 18, color: Theme.of(context).colorScheme.error),
-                const SizedBox(width: 8),
-                Text('CONNECTION WARNING', style: TextStyle(fontWeight: FontWeight.bold, color: Theme.of(context).colorScheme.error)),
-              ],
+            const Icon(Icons.error_outline, color: Colors.red),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                _error!,
+                style: const TextStyle(color: Colors.red, fontWeight: FontWeight.w600),
+              ),
             ),
-            const SizedBox(height: 8),
-            Text(_error!, style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.error)),
-            const SizedBox(height: 8),
-            const Text('Displaying last cached snapshot below. Open Settings to verify server URL.', style: TextStyle(fontSize: 11, fontStyle: FontStyle.italic)),
           ],
         ),
       ),
@@ -334,14 +360,31 @@ class _CryptoQuantDashboardState extends State<CryptoQuantDashboard> {
   }
 
   Widget _buildEmptyState() {
-    return const Padding(
-      padding: EdgeInsets.only(top: 60),
-      child: Center(child: Text('Press FETCH to start monitoring market data.', textAlign: TextAlign.center)),
+    return const Center(
+      child: Padding(
+        padding: EdgeInsets.all(32),
+        child: Column(
+          children: [
+            Icon(Icons.analytics_outlined, size: 64, color: Colors.grey),
+            SizedBox(height: 16),
+            Text(
+              'No Market Data Loaded',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+            ),
+            SizedBox(height: 8),
+            Text(
+              'Tap "FETCH BTC DATA" to connect to backend and analyze market signals.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Colors.grey),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
   String _formatTimestamp(String isoTimestamp) {
-    if (isoTimestamp.isEmpty) return 'N/A';
+    if (isoTimestamp.isEmpty) return 'Last Fetch: Date: N/A, Time: N/A';
     try {
       final dateTime = DateTime.parse(isoTimestamp).toLocal();
       final year = dateTime.year;
@@ -507,18 +550,15 @@ class _CryptoQuantDashboardState extends State<CryptoQuantDashboard> {
                 ),
               ],
             ),
-            const SizedBox(height: 12),
-            Text(arkham.topEntityAction, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+            const SizedBox(height: 8),
+            Text(arkham.topEntityAction, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
             const SizedBox(height: 12),
             Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Expanded(
-                  child: _arkhamStatBox('Whale -> CEX', '${arkham.whaleToCexFlow.toStringAsFixed(0)} BTC', Colors.redAccent),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _arkhamStatBox('CEX -> Whale', '${arkham.cexToWhaleFlow.toStringAsFixed(0)} BTC', Colors.greenAccent),
-                ),
+                _arkhamMetric('CEX Inflows (Whale)', '+${arkham.whaleToCexFlow.toStringAsFixed(0)} BTC'),
+                _arkhamMetric('CEX Outflows (Whale)', '+${arkham.cexToWhaleFlow.toStringAsFixed(0)} BTC'),
+                _arkhamMetric('Stablecoins to CEX', '\$${(arkham.stablecoinToCexFlow / 1e6).toStringAsFixed(1)}M'),
               ],
             ),
           ],
@@ -527,53 +567,31 @@ class _CryptoQuantDashboardState extends State<CryptoQuantDashboard> {
     );
   }
 
-  Widget _arkhamStatBox(String label, String value, Color color) {
-    return Container(
-      padding: const EdgeInsets.all(8),
-      decoration: BoxDecoration(
-        color: color.withOpacity(0.1),
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: color.withOpacity(0.3)),
-      ),
-      child: Column(
-        children: [
-          Text(label, style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 4),
-          Text(value, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: color)),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildMetricsTable() {
-    final current = currentSnapshot!;
-    final prev = previousSnapshot;
+  Widget _arkhamMetric(String label, String value) {
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          children: [
-            Expanded(child: _columnHeader('PREVIOUS')),
-            const SizedBox(width: 12),
-            Expanded(child: _columnHeader('CURRENT')),
-          ],
-        ),
-        const SizedBox(height: 10),
-        _metricRow('Inflow', prev?.exchangeInflowTotal.latestValue, current.exchangeInflowTotal.latestValue, 'BTC'),
-        _metricRow('Outflow', prev?.exchangeOutflowTotal.latestValue, current.exchangeOutflowTotal.latestValue, 'BTC'),
-        _metricRow('Reserve', prev?.exchangeReserve.latestValue, current.exchangeReserve.latestValue, 'BTC'),
-        _metricRow('OI', prev?.openInterest.latestValue, current.openInterest.latestValue, 'USD'),
-        _metricRow('Funding', prev?.fundingRates.latestValue, current.fundingRates.latestValue, '%', isRate: true),
-        _metricRow('Long Liq', prev?.longLiquidations?.latestValue, current.longLiquidations?.latestValue, 'USD'),
-        _metricRow('Short Liq', prev?.shortLiquidations?.latestValue, current.shortLiquidations?.latestValue, 'USD'),
+        Text(label, style: const TextStyle(fontSize: 10, color: Colors.grey)),
+        const SizedBox(height: 2),
+        Text(value, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
       ],
     );
   }
 
-  Widget _columnHeader(String t) {
-    return Container(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      decoration: BoxDecoration(borderRadius: BorderRadius.circular(8), color: Theme.of(context).colorScheme.surfaceContainerHighest),
-      child: Center(child: Text(t, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
+  Widget _buildMetricsTable() {
+    final cur = currentSnapshot!;
+    final prev = previousSnapshot;
+
+    return Column(
+      children: [
+        _metricRow('Exchange Reserve', prev?.exchangeReserve.latestValue, cur.exchangeReserve.latestValue, 'BTC'),
+        _metricRow('Exchange Inflow Total', prev?.exchangeInflowTotal.latestValue, cur.exchangeInflowTotal.latestValue, 'BTC'),
+        _metricRow('Exchange Outflow Total', prev?.exchangeOutflowTotal.latestValue, cur.exchangeOutflowTotal.latestValue, 'BTC'),
+        _metricRow('Open Interest', prev?.openInterest.latestValue, cur.openInterest.latestValue, 'USD'),
+        _metricRow('Funding Rates', prev?.fundingRates.latestValue, cur.fundingRates.latestValue, '%', isRate: true),
+        _metricRow('Long Liquidations', prev?.longLiquidations?.latestValue, cur.longLiquidations?.latestValue, 'BTC'),
+        _metricRow('Short Liquidations', prev?.shortLiquidations?.latestValue, cur.shortLiquidations?.latestValue, 'BTC'),
+      ],
     );
   }
 
@@ -636,17 +654,65 @@ class _CryptoQuantDashboardState extends State<CryptoQuantDashboard> {
   }
 
   Widget _buildSignalCard(MarketSignalResult r) {
+    Color col = _getSigCol(r.signal);
     return Card(
-      color: _getSigCol(r.signal).withOpacity(0.1),
+      color: col.withOpacity(0.1),
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
           children: [
-            Icon(_getSigIcon(r.signal), size: 40, color: _getSigCol(r.signal)),
-            const SizedBox(height: 8),
-            Text(r.title, style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: _getSigCol(r.signal))),
-            const SizedBox(height: 4),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(_getSigIcon(r.signal), size: 36, color: col),
+                const SizedBox(width: 8),
+                Text(r.title, style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: col)),
+              ],
+            ),
+            const SizedBox(height: 12),
+            // Confluence Score Bar
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text('QUANT CONFLUENCE SCORE', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 0.5)),
+                    Text('${r.score}/100', style: TextStyle(fontSize: 13, fontWeight: FontWeight.extrabold, color: col)),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(6),
+                  child: LinearProgressIndicator(
+                    value: r.score / 100.0,
+                    minHeight: 10,
+                    backgroundColor: Colors.grey.withOpacity(0.2),
+                    color: col,
+                  ),
+                ),
+                if (r.sequenceDetails.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Text('Sequence: ${r.sequenceDetails}', style: const TextStyle(fontSize: 11, fontStyle: FontStyle.italic, color: Colors.grey)),
+                ],
+              ],
+            ),
+            const SizedBox(height: 12),
             Text(r.explanation, textAlign: TextAlign.center, style: const TextStyle(fontSize: 13)),
+            if (r.scoreBreakdown.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              ExpansionTile(
+                dense: true,
+                title: const Text('Score Breakdown (7 Tiers + Sequence)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                children: r.scoreBreakdown.map((item) => Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text('• $item', style: const TextStyle(fontSize: 11)),
+                  ),
+                )).toList(),
+              ),
+            ],
           ],
         ),
       ),

@@ -13,11 +13,17 @@ class MarketSignalResult {
   final MarketSignal signal;
   final String title;
   final String explanation;
+  final int score;
+  final List<String> scoreBreakdown;
+  final String sequenceDetails;
 
   MarketSignalResult({
     required this.signal,
     required this.title,
     required this.explanation,
+    this.score = 50,
+    this.scoreBreakdown = const [],
+    this.sequenceDetails = '',
   });
 }
 
@@ -26,20 +32,41 @@ class MarketSignalEngine {
   static MarketSignalResult analyze({
     required CryptoQuantModel current,
     CryptoQuantModel? previous,
+    List<CryptoQuantModel> history = const [],
+  }) {
+    List<CryptoQuantModel> fullHistory = [];
+    if (previous != null) {
+      fullHistory.add(previous);
+    }
+    for (var h in history) {
+      if (!fullHistory.any((x) => x.timestamp == h.timestamp)) {
+        fullHistory.add(h);
+      }
+    }
+    return analyzeSequence(current: current, history: fullHistory);
+  }
+
+  static MarketSignalResult analyzeSequence({
+    required CryptoQuantModel current,
+    required List<CryptoQuantModel> history,
   }) {
 
     // ==================================================
     // FIRST FETCH (BASELINE)
     // ==================================================
 
-    if (previous == null) {
+    if (history.isEmpty) {
       return MarketSignalResult(
         signal: MarketSignal.neutral,
         title: 'BASELINE',
-        explanation:
-        'First fetch established. Waiting for the next fetch for 7-Tier comparison.',
+        score: 50,
+        explanation: 'First fetch established. Waiting for additional fetches for 3-snapshot sequence comparison.',
+        scoreBreakdown: ['Initial Baseline: 50/100'],
+        sequenceDetails: 'Single Snapshot Baseline',
       );
     }
+
+    final previous = history.first;
 
     // ==================================================
     // RAW VALUES
@@ -90,7 +117,10 @@ class MarketSignalEngine {
       return MarketSignalResult(
         signal: MarketSignal.neutral,
         title: 'NEUTRAL',
+        score: 50,
         explanation: 'Insufficient data across 7 tiers to determine market condition.',
+        scoreBreakdown: ['Insufficient Metrics Data'],
+        sequenceDetails: 'Incomplete Tier Data',
       );
     }
 
@@ -112,17 +142,133 @@ class MarketSignalEngine {
     final double shortLiqChange = calcChange(previousShortLiq, currentShortLiq);
 
     // ==================================================
-    // 1. DIRECTIONAL FLAGS & CALIBRATED THRESHOLDS
+    // 0-100 QUANT CONFLUENCE SCORING ENGINE
     // ==================================================
 
+    int calculatedScore = 50;
+    List<String> breakdown = ['Base neutral score: 50'];
+
+    // 1. PRICE STRUCTURE TIER (+/- 20 pts)
+    if (priceChange >= 0.5) {
+      calculatedScore += 20;
+      breakdown.add('Price Momentum Strong Up (+${priceChange.toStringAsFixed(2)}%): +20 pts');
+    } else if (priceChange > 0) {
+      calculatedScore += 10;
+      breakdown.add('Price Momentum Up (+${priceChange.toStringAsFixed(2)}%): +10 pts');
+    } else if (priceChange <= -0.5) {
+      calculatedScore -= 20;
+      breakdown.add('Price Momentum Strong Down (${priceChange.toStringAsFixed(2)}%): -20 pts');
+    } else if (priceChange < 0) {
+      calculatedScore -= 10;
+      breakdown.add('Price Momentum Down (${priceChange.toStringAsFixed(2)}%): -10 pts');
+    }
+
+    // 2. EXCHANGE RESERVE TIER (+/- 15 pts)
+    if (reserveChange <= -0.01) {
+      calculatedScore += 15;
+      breakdown.add('Exchange Reserve Drain / Accumulation (${reserveChange.toStringAsFixed(3)}%): +15 pts');
+    } else if (reserveChange >= 0.01) {
+      calculatedScore -= 15;
+      breakdown.add('Exchange Reserve Deposit / Dumping (+${reserveChange.toStringAsFixed(3)}%): -15 pts');
+    }
+
+    // 3. OPEN INTEREST TIER (+/- 10 pts)
+    if (oiChange >= 1.5) {
+      if (priceChange > 0) {
+        calculatedScore += 10;
+        breakdown.add('Open Interest Expansion into Price Rise (+${oiChange.toStringAsFixed(2)}%): +10 pts');
+      } else {
+        calculatedScore -= 10;
+        breakdown.add('Open Interest Expansion into Price Drop (+${oiChange.toStringAsFixed(2)}%): -10 pts');
+      }
+    }
+
+    // 4. FUNDING RATES TIER (+/- 10 pts)
+    if (currentFunding < 0) {
+      calculatedScore += 10;
+      breakdown.add('Funding Rate Negative (Shorts Paying Longs): +10 pts');
+    } else if (currentFunding > 0.03) {
+      calculatedScore -= 10;
+      breakdown.add('Extreme Positive Funding Rate (>+0.03% Greed): -10 pts');
+    }
+
+    // 5. LIQUIDATIONS DOMINANCE RATIO TIER (+/- 10 pts)
+    final double totLiq = (currentLongLiq ?? 0) + (currentShortLiq ?? 0);
+    if (totLiq > 0) {
+      final double longRatio = (currentLongLiq ?? 0) / totLiq;
+      final double shortRatio = (currentShortLiq ?? 0) / totLiq;
+      if (longRatio >= 0.8 && priceChange < 0) {
+        calculatedScore += 10;
+        breakdown.add('Long Flush-Out Completed (80%+ Longs Liquidated into Dip): +10 pts');
+      } else if (shortRatio >= 0.8 && priceChange > 0) {
+        calculatedScore -= 10;
+        breakdown.add('Short Squeeze Spike (80%+ Shorts Liquidated): -10 pts');
+      }
+    }
+
+    // 6. ARKHAM WHALE FLOWS TIER (+/- 10 pts)
+    if (arkham?.whaleSentiment == 'BULLISH_ACCUMULATION') {
+      calculatedScore += 10;
+      breakdown.add('Arkham Whale Sentiment: Bullish Accumulation (+10 pts)');
+    } else if (arkham?.whaleSentiment == 'BEARISH_DEPOSIT') {
+      calculatedScore -= 10;
+      breakdown.add('Arkham Whale Sentiment: Bearish Deposit (-10 pts)');
+    }
+
+    // 7. COINGLASS SPOT VS FUTURES FLOWS TIER (+/- 15 pts)
+    if (coinglass?.spotFlowBias == 'SPOT_ACCUMULATION') {
+      calculatedScore += 15;
+      breakdown.add('Coinglass Spot Flow: Spot Accumulation (+15 pts)');
+    } else if (coinglass?.spotFlowBias == 'SPOT_SELLING_PRESSURE') {
+      calculatedScore -= 15;
+      breakdown.add('Coinglass Spot Flow: Spot Selling Pressure (-15 pts)');
+    }
+
+    // ==================================================
+    // 3-SNAPSHOT SEQUENCE TREND ACCELERATION (+/- 15 pts)
+    // ==================================================
+
+    String seqDetails = '1-Fetch Transition ($previousPrice -> $currentPrice)';
+    if (history.length >= 2) {
+      final s2 = history[1];
+      final p2 = s2.btcPrice?.price;
+      final r2 = s2.exchangeReserve.latestValue;
+
+      if (p2 != null && currentPrice != null && previousPrice != null) {
+        final bool priceUp3Seq = currentPrice > previousPrice && previousPrice > p2;
+        final bool priceDown3Seq = currentPrice < previousPrice && previousPrice < p2;
+
+        if (priceUp3Seq) {
+          calculatedScore += 10;
+          breakdown.add('3-Snapshot Consecutive Price Trend Up: +10 pts');
+          seqDetails = '3-Snapshot Consecutive Uptrend (\$$p2 -> \$$previousPrice -> \$$currentPrice)';
+        } else if (priceDown3Seq) {
+          calculatedScore -= 10;
+          breakdown.add('3-Snapshot Consecutive Price Trend Down: -10 pts');
+          seqDetails = '3-Snapshot Consecutive Downtrend (\$$p2 -> \$$previousPrice -> \$$currentPrice)';
+        }
+      }
+
+      if (r2 != null && currentReserve != null && previousReserve != null) {
+        final bool reserveDrain3Seq = currentReserve < previousReserve && previousReserve < r2;
+        final bool reserveBuild3Seq = currentReserve > previousReserve && previousReserve > r2;
+
+        if (reserveDrain3Seq) {
+          calculatedScore += 5;
+          breakdown.add('3-Snapshot Consecutive Reserve Drain (Sustained Accumulation): +5 pts');
+        } else if (reserveBuild3Seq) {
+          calculatedScore -= 5;
+          breakdown.add('3-Snapshot Consecutive Reserve Inflow (Sustained Dumping): -5 pts');
+        }
+      }
+    }
+
+    // Clamp score between 0 and 100
+    final int finalScore = calculatedScore.clamp(0, 100);
+
+    // Directional Flags
     final bool priceUp = priceChange > 0;
     final bool priceDown = priceChange < 0;
-    final bool priceStrongUp = priceChange >= 0.3;
-    final bool priceStrongDown = priceChange <= -0.3;
-
-    // Calibrated Short-Term Thresholds
-    final bool inflowUp = inflowChange >= 2.0;
-    final bool outflowUp = outflowChange >= 2.0;
 
     final bool reserveDown = reserveChange <= -0.01;
     final bool reserveUp = reserveChange >= 0.01;
@@ -140,164 +286,116 @@ class MarketSignalEngine {
     final bool arkhamBullish = arkham?.whaleSentiment == 'BULLISH_ACCUMULATION';
     final bool arkhamBearish = arkham?.whaleSentiment == 'BEARISH_DEPOSIT';
 
-    // Coinglass Spot vs Futures Flow Flags
     final bool spotAccumulation = coinglass?.spotFlowBias == 'SPOT_ACCUMULATION';
     final bool spotSelling = coinglass?.spotFlowBias == 'SPOT_SELLING_PRESSURE';
     final bool futuresMarginBuildup = coinglass?.futuresFlowBias == 'FUTURES_MARGIN_BUILDUP';
 
-    // Debug Logs
-    print('--- 7-TIER DAY-TRADE MOMENTUM TRACKING ---');
-    print('Price:     ${priceChange.toStringAsFixed(4)}%');
-    print('Flows:     In:${inflowChange.toStringAsFixed(1)}% | Out:${outflowChange.toStringAsFixed(1)}%');
-    print('OI:        ${oiChange.toStringAsFixed(2)}% | Funding: $currentFunding');
-    print('Arkham:    ${arkham?.whaleSentiment} (${arkham?.topEntityAction})');
-    print('Coinglass: ${coinglass?.flowSummary}');
-    print('-------------------------------------------');
-
-    // ==================================================
-    // ⚔️ CONFLICT DETECTION (RULE: ON-CHAIN/ARKHAM DOES NOT OVERRIDE PRICE)
-    // ==================================================
-
-    // Price is Bullish, but Spot Dumping or Heavy CEX Deposits
-    if (priceUp && (arkhamBearish || spotSelling) && inflowUp) {
+    // Conflict Detection
+    if (priceUp && (arkhamBearish || spotSelling) && inflowChange >= 2.0) {
       return MarketSignalResult(
         signal: MarketSignal.conflictingSignals,
         title: '🟡 CONFLICTING SIGNALS',
+        score: finalScore,
+        scoreBreakdown: breakdown,
+        sequenceDetails: seqDetails,
         explanation: 'Price Structure = Bullish | Coinglass/Arkham = Spot Selling Pressure\n\n'
             '⚠️ Caution: Heavy exchange deposits into rising price. Wait for price & derivatives confirmation.',
       );
     }
 
-    // Price is Bearish, but Heavy Spot Accumulation
-    if (priceDown && (arkhamBullish || spotAccumulation) && outflowUp) {
+    if (priceDown && (arkhamBullish || spotAccumulation) && outflowChange >= 2.0) {
       return MarketSignalResult(
         signal: MarketSignal.conflictingSignals,
         title: '🟡 CONFLICTING SIGNALS',
+        score: finalScore,
+        scoreBreakdown: breakdown,
+        sequenceDetails: seqDetails,
         explanation: 'Price Structure = Bearish | Coinglass/Arkham = Spot Accumulation\n\n'
             '⚠️ Caution: Large spot withdrawals into falling price. Wait for price & derivatives confirmation.',
       );
     }
 
-    // ==================================================
-    // 🔥 SQUEEZE DETECTION (HIGHEST PRIORITY)
-    // ==================================================
-
-    // SHORT SQUEEZE: Structure Bullish + OI ↓ + Funding Neg + Short Liq Spike + Futures Collateral
+    // Squeezes
     if (priceUp && oiDown && fundingNegative && shortLiqSpike) {
       return MarketSignalResult(
         signal: MarketSignal.shortSqueezeRisk,
         title: '🚀 SHORT SQUEEZE',
+        score: finalScore,
+        scoreBreakdown: breakdown,
+        sequenceDetails: seqDetails,
         explanation: 'Price ↑ | OI ↓ | Funding Negative | Short Liquidations Spike\n\n'
             'Shorts getting liquidated and closing positions while price rises.\n'
             'Coinglass: ${coinglass?.flowSummary ?? "Futures Margin Buildup"}',
       );
     }
 
-    // LONG SQUEEZE: Structure Bearish + OI ↓ + Funding Pos + Long Liq Spike + Futures Collateral
     if (priceDown && oiDown && fundingPositive && longLiqSpike) {
       return MarketSignalResult(
         signal: MarketSignal.longSqueezeRisk,
         title: '💥 LONG SQUEEZE',
+        score: finalScore,
+        scoreBreakdown: breakdown,
+        sequenceDetails: seqDetails,
         explanation: 'Price ↓ | OI ↓ | Funding Positive | Long Liquidations Spike\n\n'
             'Longs getting liquidated and closing positions while price drops.\n'
             'Coinglass: ${coinglass?.flowSummary ?? "Futures Margin Buildup"}',
       );
     }
 
-    // ==================================================
-    // 🟢 BULLISH PATH
-    // ==================================================
-
-    if (priceUp) {
-      // STRONG BULLISH BIAS (Spot Accumulation)
-      if (reserveDown && (oiUpStrong || oiUpGradual) && (spotAccumulation || arkhamBullish)) {
-        return MarketSignalResult(
-          signal: MarketSignal.bullish,
-          title: '🟢 STRONG BULLISH (Spot Accumulation)',
-          explanation: 'Price ↑ | Spot Outflow (Accumulation) | Reserve ↓ | OI ↑\n\n'
-              'Maximum alignment across all 7 tiers.\n'
-              'Coinglass: ${coinglass?.flowSummary}',
-        );
-      }
-
-      // BULLISH BUILDUP / ACCUMULATION
-      if (outflowUp && oiUpGradual) {
-        return MarketSignalResult(
-          signal: MarketSignal.bullish,
-          title: '🟢 BULLISH BUILDUP',
-          explanation: 'Price ↑ | Outflow ↑ | OI Gradual ↑\n\n'
-              'Smart money accumulation detected. Derivatives OI growing healthily.',
-        );
-      }
-
-      // OVERLEVERAGED BULLISH (TRAP RISK)
-      if (priceStrongUp && oiChange > 3.0 && fundingPositive && futuresMarginBuildup) {
-        return MarketSignalResult(
-          signal: MarketSignal.longSqueezeRisk,
-          title: '🟡 OVERLEVERAGED BULLISH',
-          explanation: 'Price ↑↑ | OI ↑↑ | Funding Positive | Futures Margin Buildup\n\n'
-              '⚠️ CAUTION: Long positions are crowded. High risk of a Long Squeeze.',
-        );
-      }
-
+    // Score-based & Path-based Signalling
+    if (finalScore >= 80) {
       return MarketSignalResult(
         signal: MarketSignal.bullish,
-        title: '🟢 BULLISH',
-        explanation: 'Price structure is bullish with supportive momentum across derivatives.',
+        title: '🟢 STRONG BULLISH ($finalScore/100)',
+        score: finalScore,
+        scoreBreakdown: breakdown,
+        sequenceDetails: seqDetails,
+        explanation: 'Maximum alignment across 7 tiers ($finalScore/100 Confluence Score).\n\n'
+            'Coinglass: ${coinglass?.flowSummary}',
       );
     }
 
-    // ==================================================
-    // 🔴 BEARISH PATH
-    // ==================================================
+    if (finalScore >= 60) {
+      return MarketSignalResult(
+        signal: MarketSignal.bullish,
+        title: '🟢 BULLISH ($finalScore/100)',
+        score: finalScore,
+        scoreBreakdown: breakdown,
+        sequenceDetails: seqDetails,
+        explanation: 'Price structure is bullish with supportive derivatives & exchange flow momentum ($finalScore/100 Score).',
+      );
+    }
 
-    if (priceDown) {
-      // STRONG BEARISH BIAS (Spot Dumping)
-      if (reserveUp && (oiUpStrong || oiUpGradual) && (spotSelling || arkhamBearish)) {
-        return MarketSignalResult(
-          signal: MarketSignal.bearish,
-          title: '🔴 STRONG BEARISH (Spot Dumping)',
-          explanation: 'Price ↓ | Spot Inflow (Sell Pressure) | Reserve ↑ | OI ↑\n\n'
-              'Maximum alignment across all 7 tiers.\n'
-              'Coinglass: ${coinglass?.flowSummary}',
-        );
-      }
-
-      // BEARISH BUILDUP / DISTRIBUTION
-      if (inflowUp && oiUpGradual) {
-        return MarketSignalResult(
-          signal: MarketSignal.bearish,
-          title: '🔴 BEARISH BUILDUP',
-          explanation: 'Price ↓ | Inflow ↑ | OI Gradual ↑\n\n'
-              'Distribution detected. Derivatives preparing for potential downside.',
-        );
-      }
-
-      // OVERLEVERAGED BEARISH (TRAP RISK)
-      if (priceStrongDown && oiChange > 3.0 && fundingNegative && futuresMarginBuildup) {
-        return MarketSignalResult(
-          signal: MarketSignal.shortSqueezeRisk,
-          title: '🟡 OVERLEVERAGED BEARISH',
-          explanation: 'Price ↓↓ | OI ↑↑ | Funding Negative | Futures Margin Buildup\n\n'
-              '⚠️ RISK: Shorts are crowded. High risk of a Short Squeeze.',
-        );
-      }
-
+    if (finalScore <= 20) {
       return MarketSignalResult(
         signal: MarketSignal.bearish,
-        title: '🔴 BEARISH',
-        explanation: 'Price structure is bearish with weak momentum across derivatives.',
+        title: '🔴 STRONG BEARISH ($finalScore/100)',
+        score: finalScore,
+        scoreBreakdown: breakdown,
+        sequenceDetails: seqDetails,
+        explanation: 'Maximum bearish alignment across 7 tiers ($finalScore/100 Confluence Score).\n\n'
+            'Coinglass: ${coinglass?.flowSummary}',
       );
     }
 
-    // ==================================================
-    // 🟡 NEUTRAL
-    // ==================================================
+    if (finalScore <= 40) {
+      return MarketSignalResult(
+        signal: MarketSignal.bearish,
+        title: '🔴 BEARISH ($finalScore/100)',
+        score: finalScore,
+        scoreBreakdown: breakdown,
+        sequenceDetails: seqDetails,
+        explanation: 'Price structure is bearish with weak derivatives & exchange flow momentum ($finalScore/100 Score).',
+      );
+    }
 
     return MarketSignalResult(
       signal: MarketSignal.neutral,
-      title: 'NEUTRAL',
-      explanation: 'No clear 7-tier day-trade setup detected. Mixed indicators.',
+      title: '🟡 NEUTRAL ($finalScore/100)',
+      score: finalScore,
+      scoreBreakdown: breakdown,
+      sequenceDetails: seqDetails,
+      explanation: 'No clear 7-tier directional bias detected ($finalScore/100 Score). Mixed market indicators.',
     );
   }
 }
