@@ -638,41 +638,67 @@ class _CryptoQuantDashboardState extends State<CryptoQuantDashboard> {
   Widget _metricRow(String title, double? p, double? c, String u, {bool isRate = false}) {
     final double? effectiveC = c ?? p;
     return Card(
-      margin: const EdgeInsets.only(bottom: 10),
+      margin: const EdgeInsets.only(bottom: 12),
       child: Padding(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.all(14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(title, style: const TextStyle(fontWeight: FontWeight.bold)),
-            const SizedBox(height: 8),
+            Text(title, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 10),
             Row(
               children: [
-                Expanded(child: _valBox(p, u, isRate)),
+                Expanded(
+                  child: Column(
+                    children: [
+                      const Text('PREVIOUS', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.grey, letterSpacing: 0.5)),
+                      const SizedBox(height: 4),
+                      Container(
+                        width: double.infinity,
+                        height: 38,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(_fmt(p, u, isRate), textAlign: TextAlign.center, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                      ),
+                      const SizedBox(height: 6),
+                      const SizedBox(height: 20),
+                    ],
+                  ),
+                ),
                 const SizedBox(width: 12),
-                Expanded(child: _valBox(effectiveC, u, isRate, prevForChange: p)),
+                Expanded(
+                  child: Column(
+                    children: [
+                      const Text('CURRENT', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.grey, letterSpacing: 0.5)),
+                      const SizedBox(height: 4),
+                      Container(
+                        width: double.infinity,
+                        height: 38,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(_fmt(effectiveC, u, isRate), textAlign: TextAlign.center, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                      ),
+                      const SizedBox(height: 6),
+                      SizedBox(
+                        height: 20,
+                        child: Center(
+                          child: _percentageBadge(p, effectiveC),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ],
             ),
           ],
         ),
       ),
-    );
-  }
-
-  Widget _valBox(double? v, String u, bool isRate, {double? prevForChange}) {
-    return Column(
-      children: [
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.all(8),
-          decoration: BoxDecoration(border: Border.all(color: Theme.of(context).colorScheme.outlineVariant), borderRadius: BorderRadius.circular(6)),
-          child: Text(_fmt(v, u, isRate), textAlign: TextAlign.center, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500)),
-        ),
-        if (prevForChange != null && v != null) ...[
-          const SizedBox(height: 4),
-          _percentageBadge(prevForChange, v),
-        ],
-      ],
     );
   }
 
