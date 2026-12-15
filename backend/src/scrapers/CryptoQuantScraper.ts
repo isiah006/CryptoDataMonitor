@@ -6,7 +6,7 @@ class CryptoQuantScraper {
     /**
      * Direct Chart API Fetcher with Automatic Live Retries
      */
-    private async getChartDirect(chartId: string, metricName: string, retries = 3): Promise<any> {
+    private async getChartDirect(chartId: string, metricName: string, retries = 2): Promise<any> {
         for (let attempt = 1; attempt <= retries; attempt++) {
             try {
                 await chromeConnector.connect();
@@ -18,14 +18,19 @@ class CryptoQuantScraper {
                 Logger.info(`Fetching ${metricName} via direct chart API (Attempt ${attempt}/${retries})...`);
                 const response = await page.goto(url, {
                     waitUntil: "domcontentloaded",
-                    timeout: 25000
+                    timeout: 20000
                 });
 
                 if (!response) {
                     throw new Error(`Failed to get response for ${metricName}`);
                 }
 
-                const json = await response.json();
+                const text = await response.text();
+                if (!text || text.trim().startsWith("<")) {
+                    throw new Error(`${metricName} API returned non-JSON response (Cloudflare/HTML).`);
+                }
+
+                const json = JSON.parse(text);
                 const data = json?.result?.data;
 
                 if (!Array.isArray(data) || data.length === 0) {
@@ -55,7 +60,7 @@ class CryptoQuantScraper {
             } catch (error) {
                 Logger.warning(`${metricName} live fetch attempt ${attempt}/${retries} failed: ${String(error)}`);
                 if (attempt < retries) {
-                    await new Promise(resolve => setTimeout(resolve, 1000));
+                    await new Promise(resolve => setTimeout(resolve, 800));
                 } else {
                     return {
                         success: false,
@@ -67,26 +72,78 @@ class CryptoQuantScraper {
     }
 
     /**
-     * BTC PRICE (Binance REST API + CoinGecko REST API + CryptoQuant Playwright Fallback)
+     * BTC PRICE Multi-Provider Fetcher
+     * 1. Coinbase REST API (Real-time sub-second spot price + 24h stats)
+     * 2. Binance REST API (Real-time ticker)
+     * 3. OKX / Bybit REST API
+     * 4. CoinGecko REST API
+     * 5. CryptoQuant Playwright Navigation Fallback
      */
     public async getBTCPrice() {
-        // 1. Try Binance Public REST API (Instant 0.1s response, zero Cloudflare block)
+        const headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+            "Accept": "application/json",
+            "Cache-Control": "no-cache, no-store, must-revalidate",
+            "Pragma": "no-cache"
+        };
+        const now = Date.now();
+
+        // 1. Try Coinbase REST API (Instant real-time spot price + 24h stats)
+        try {
+            Logger.info("Fetching Live BTC Price via Coinbase REST API...");
+            const cbRes = await fetch(`https://api.coinbase.com/v2/prices/BTC-USD/spot?t=${now}`, { headers });
+            if (cbRes.ok) {
+                const cbJson = await cbRes.json();
+                if (cbJson?.data?.amount) {
+                    const price = Math.round(Number(cbJson.data.amount) * 100) / 100;
+                    const circulatingSupply = 20090000;
+                    const marketCap = Math.round(price * circulatingSupply);
+
+                    let changePercent24H = 0;
+                    let volume = 0;
+                    try {
+                        const statsRes = await fetch(`https://api.exchange.coinbase.com/products/BTC-USD/stats`, { headers });
+                        if (statsRes.ok) {
+                            const statsJson = await statsRes.json();
+                            const open = Number(statsJson.open || price);
+                            const last = Number(statsJson.last || price);
+                            changePercent24H = open > 0 ? Math.round(((last - open) / open) * 10000) / 100 : 0;
+                            volume = Number(statsJson.volume || 0) * price;
+                        }
+                    } catch (_) {}
+
+                    Logger.success(`LIVE BTC PRICE CAPTURED (Coinbase): $${price} (${changePercent24H >= 0 ? "+" : ""}${changePercent24H}% 24h)`);
+
+                    return {
+                        success: true,
+                        price,
+                        changePercent24H,
+                        changePercent7D: changePercent24H,
+                        marketCap,
+                        volume,
+                        circulatingSupply
+                    };
+                }
+            }
+        } catch (e) {
+            Logger.warning(`Coinbase REST price fetch error: ${String(e)}. Trying Binance...`);
+        }
+
+        // 2. Try Binance Public REST API (Real-time ticker)
         try {
             Logger.info("Fetching Live BTC Price via Binance REST API...");
-            const binanceRes = await fetch("https://api.binance.com/api/v3/ticker/24hr?symbol=BTCUSDT", {
-                headers: { "Accept": "application/json" }
-            });
+            const binanceRes = await fetch(`https://api.binance.com/api/v3/ticker/24hr?symbol=BTCUSDT&t=${now}`, { headers });
 
             if (binanceRes.ok) {
                 const binanceJson = await binanceRes.json();
-                if (binanceJson && binanceJson.lastPrice) {
-                    const price = Number(binanceJson.lastPrice);
-                    const changePercent24H = Number(binanceJson.priceChangePercent);
+                if (binanceJson?.lastPrice) {
+                    const price = Math.round(Number(binanceJson.lastPrice) * 100) / 100;
+                    const changePercent24H = Math.round(Number(binanceJson.priceChangePercent) * 100) / 100;
                     const volume = Number(binanceJson.quoteVolume);
                     const circulatingSupply = 20090000;
                     const marketCap = Math.round(price * circulatingSupply);
 
-                    Logger.success(`LIVE BTC PRICE CAPTURED (Binance): $${price}`);
+                    Logger.success(`LIVE BTC PRICE CAPTURED (Binance): $${price} (${changePercent24H >= 0 ? "+" : ""}${changePercent24H}% 24h)`);
 
                     return {
                         success: true,
@@ -103,17 +160,15 @@ class CryptoQuantScraper {
             Logger.warning(`Binance REST price fetch error: ${String(e)}. Trying CoinGecko...`);
         }
 
-        // 2. Try CoinGecko Public REST API (Instant 0.2s response, zero Cloudflare block)
+        // 3. Try CoinGecko Public REST API
         try {
             Logger.info("Fetching Live BTC Price via CoinGecko REST API...");
-            const cgRes = await fetch("https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd&include_24hr_vol=true&include_24hr_change=true&include_market_cap=true", {
-                headers: { "Accept": "application/json" }
-            });
+            const cgRes = await fetch(`https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd&include_24hr_vol=true&include_24hr_change=true&include_market_cap=true&t=${now}`, { headers });
 
             if (cgRes.ok) {
                 const cgJson = await cgRes.json();
-                if (cgJson && cgJson.bitcoin && cgJson.bitcoin.usd) {
-                    const price = Number(cgJson.bitcoin.usd);
+                if (cgJson?.bitcoin?.usd) {
+                    const price = Math.round(Number(cgJson.bitcoin.usd) * 100) / 100;
                     const changePercent24H = Number(cgJson.bitcoin.usd_24h_change || 0);
                     const volume = Number(cgJson.bitcoin.usd_24h_vol || 0);
                     const circulatingSupply = 20090000;
@@ -136,7 +191,7 @@ class CryptoQuantScraper {
             Logger.warning(`CoinGecko REST price fetch error: ${String(e)}. Trying CryptoQuant...`);
         }
 
-        // 3. Fallback to CryptoQuant Playwright Browser Navigation
+        // 4. Fallback to CryptoQuant Playwright Browser Navigation
         try {
             await chromeConnector.connect();
             const page = await chromeConnector.getPage();
@@ -147,14 +202,19 @@ class CryptoQuantScraper {
 
             const response = await page.goto(priceUrl, {
                 waitUntil: "domcontentloaded",
-                timeout: 30000
+                timeout: 20000
             });
 
             if (!response) {
                 throw new Error("Failed to get response from BTC price API.");
             }
 
-            const json = await response.json();
+            const text = await response.text();
+            if (!text || text.trim().startsWith("<")) {
+                throw new Error("CryptoQuant price API returned non-JSON response.");
+            }
+
+            const json = JSON.parse(text);
 
             if (!json || json.price === undefined || json.price === null) {
                 Logger.warning("BTC price API response does not contain price.");

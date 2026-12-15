@@ -32,30 +32,75 @@ class _BtcPriceChartState extends State<BtcPriceChart> {
   }
 
   Future<void> _fetchHistory() async {
+    // 1. Try Binance REST API
     try {
-      final response = await http.get(Uri.parse(
-          'https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval=$_currentInterval&limit=100'));
-      
+      final response = await http.get(
+        Uri.parse('https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval=$_currentInterval&limit=100'),
+        headers: {'Accept': 'application/json'},
+      ).timeout(const Duration(seconds: 5));
+
       if (response.statusCode == 200) {
         final List data = json.decode(response.body);
-        if (mounted) {
+        if (mounted && data.isNotEmpty) {
           setState(() {
             _candles = data.map((e) => Candle(
               date: DateTime.fromMillisecondsSinceEpoch(e[0]),
-              high: double.parse(e[2]),
-              low: double.parse(e[3]),
-              open: double.parse(e[1]),
-              close: double.parse(e[4]),
-              volume: double.parse(e[5]),
+              high: double.parse(e[2].toString()),
+              low: double.parse(e[3].toString()),
+              open: double.parse(e[1].toString()),
+              close: double.parse(e[4].toString()),
+              volume: double.parse(e[5].toString()),
             )).toList().reversed.toList();
             _isLoading = false;
           });
+          return;
         }
       }
     } catch (e) {
-      debugPrint('Chart history error: $e');
-      if (mounted) setState(() => _isLoading = false);
+      debugPrint('Binance chart history error: $e. Trying Coinbase fallback...');
     }
+
+    // 2. Try Coinbase REST API Fallback (Global availability, zero region block)
+    try {
+      int granularity = 3600;
+      switch (_currentInterval) {
+        case '15m': granularity = 900; break;
+        case '1h': granularity = 3600; break;
+        case '4h': granularity = 14400; break;
+        case '1d': granularity = 86400; break;
+      }
+
+      final cbResponse = await http.get(
+        Uri.parse('https://api.exchange.coinbase.com/products/BTC-USD/candles?granularity=$granularity'),
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
+          'Accept': 'application/json',
+        },
+      ).timeout(const Duration(seconds: 5));
+
+      if (cbResponse.statusCode == 200) {
+        final List data = json.decode(cbResponse.body);
+        if (mounted && data.isNotEmpty) {
+          setState(() {
+            // Coinbase returns [time, low, high, open, close, volume] ordered newest first
+            _candles = data.take(100).map((e) => Candle(
+              date: DateTime.fromMillisecondsSinceEpoch((e[0] as int) * 1000),
+              low: double.parse(e[1].toString()),
+              high: double.parse(e[2].toString()),
+              open: double.parse(e[3].toString()),
+              close: double.parse(e[4].toString()),
+              volume: double.parse(e[5].toString()),
+            )).toList();
+            _isLoading = false;
+          });
+          return;
+        }
+      }
+    } catch (e) {
+      debugPrint('Coinbase chart history error: $e');
+    }
+
+    if (mounted) setState(() => _isLoading = false);
   }
 
   void _connectWebSocket() {

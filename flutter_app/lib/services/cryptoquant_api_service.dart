@@ -10,13 +10,7 @@ class CryptoQuantApiService {
   static String? _deviceId;
 
   static String get defaultBaseUrl {
-    if (kIsWeb) {
-      return 'http://localhost:3000';
-    }
-    if (defaultTargetPlatform == TargetPlatform.android) {
-      return 'http://192.168.100.36:3000';
-    }
-    return 'http://localhost:3000';
+    return 'https://cryptodatamonitor-backend.onrender.com';
   }
 
   static String get baseUrl {

@@ -687,10 +687,57 @@ class _CryptoQuantDashboardState extends State<CryptoQuantDashboard> {
     return '${v.toStringAsFixed(2)} $u';
   }
 
+  Widget _priceBadge(double? p, double? c) {
+    if (p == null || c == null || p == 0) return const SizedBox.shrink();
+    final diff = c - p;
+    final ch = (diff / p) * 100;
+
+    final color = diff > 0 ? Colors.green : (diff < 0 ? Colors.red : Colors.grey);
+    final sign = diff > 0 ? "+" : (diff < 0 ? "-" : "");
+    final diffStr = '$sign\$${diff.abs().toStringAsFixed(2)}';
+    final pctStr = '$sign${ch.abs() < 0.01 && ch != 0 ? ch.abs().toStringAsFixed(3) : ch.abs().toStringAsFixed(2)}%';
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: color.withOpacity(0.15),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Text(
+        diff == 0 ? '0.00%' : '$diffStr ($pctStr)',
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.bold,
+          color: color,
+        ),
+      ),
+    );
+  }
+
   Widget _percentageBadge(double? p, double? c) {
     if (p == null || c == null || p == 0) return const SizedBox.shrink();
-    final ch = ((c - p) / p) * 100;
-    return Text('${ch >= 0 ? "+" : ""}${ch.toStringAsFixed(2)}%', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: ch >= 0 ? Colors.green : Colors.red));
+    final diff = c - p;
+    final ch = (diff / p) * 100;
+
+    final color = diff > 0 ? Colors.green : (diff < 0 ? Colors.red : Colors.grey);
+    final sign = diff > 0 ? "+" : "";
+    final pctStr = '$sign${ch.abs() < 0.01 && ch != 0 ? ch.toStringAsFixed(3) : ch.toStringAsFixed(2)}%';
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: color.withOpacity(0.12),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: Text(
+        pctStr,
+        style: TextStyle(
+          fontSize: 10,
+          fontWeight: FontWeight.bold,
+          color: color,
+        ),
+      ),
+    );
   }
 
   Widget _buildSignalCard(MarketSignalResult r) {
@@ -784,24 +831,82 @@ class _CryptoQuantDashboardState extends State<CryptoQuantDashboard> {
   Widget _buildBtcPriceCard(BtcPriceData current, BtcPriceData? previous) {
     final double? price = current.price ?? previous?.price;
     final double? prevPrice = previous?.price;
+    final double change24h = current.changePercent24H ?? 0.0;
+    final color24h = change24h > 0 ? Colors.green : (change24h < 0 ? Colors.red : Colors.grey);
+    final sign24h = change24h > 0 ? "+" : "";
+
     return Card(
       color: Theme.of(context).colorScheme.primaryContainer.withOpacity(0.2),
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
           children: [
-            const Text('LIVE BTC PRICE', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+            const Text('LIVE BTC PRICE', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 0.5)),
             const SizedBox(height: 8),
             Row(
               mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                Text(price != null ? '\$${price.toStringAsFixed(2)}' : 'N/A', style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w900)),
-                if (price != null && prevPrice != null) ...[
-                  const SizedBox(width: 10),
-                  _percentageBadge(prevPrice, price),
-                ],
+                Text(
+                  price != null ? '\$${price.toStringAsFixed(2)}' : 'N/A',
+                  style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w900),
+                ),
+                const SizedBox(width: 10),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: color24h.withOpacity(0.15),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    '$sign24h${change24h.toStringAsFixed(2)}% 24h',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: color24h),
+                  ),
+                ),
               ],
             ),
+            if (price != null && prevPrice != null) ...[
+              const SizedBox(height: 6),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const Text('Since Last Fetch: ', style: TextStyle(fontSize: 11, color: Colors.grey)),
+                  _priceBadge(prevPrice, price),
+                ],
+              ),
+            ],
+            if (current.marketCap != null || current.volume != null) ...[
+              const SizedBox(height: 12),
+              const Divider(height: 1),
+              const SizedBox(height: 8),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceAround,
+                children: [
+                  if (current.volume != null)
+                    Column(
+                      children: [
+                        const Text('24h Volume', style: TextStyle(fontSize: 10, color: Colors.grey)),
+                        const SizedBox(height: 2),
+                        Text(
+                          '\$${(current.volume! / 1e9).toStringAsFixed(2)}B',
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                        ),
+                      ],
+                    ),
+                  if (current.marketCap != null)
+                    Column(
+                      children: [
+                        const Text('Market Cap', style: TextStyle(fontSize: 10, color: Colors.grey)),
+                        const SizedBox(height: 2),
+                        Text(
+                          '\$${(current.marketCap! / 1e9).toStringAsFixed(2)}B',
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                        ),
+                      ],
+                    ),
+                ],
+              ),
+            ],
           ],
         ),
       ),
