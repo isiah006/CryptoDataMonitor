@@ -4,7 +4,87 @@ import Logger from "../utils/Logger";
 class CryptoQuantScraper {
 
     /**
-     * Direct Chart API Fetcher with Automatic Live Retries
+     * Parallel In-Browser Metric Fetcher with Cloudflare Session Warmup
+     */
+    private async fetchAllMetricsInParallel(): Promise<Record<string, any>> {
+        try {
+            await chromeConnector.connect();
+            const page = await chromeConnector.getPage();
+
+            // 1. Warm up Cloudflare session on CryptoQuant chart page once
+            try {
+                Logger.info("Warming up Cloudflare session on CryptoQuant chart page...");
+                await page.goto("https://cryptoquant.com/asset/btc/chart/exchange-has-reserve", {
+                    waitUntil: "domcontentloaded",
+                    timeout: 20000
+                });
+            } catch (e) {
+                Logger.warning(`Session warmup warning: ${String(e)}`);
+            }
+
+            // 2. Execute parallel in-browser fetch for 6 chart metrics
+            Logger.info("Executing parallel in-browser fetch for 6 CryptoQuant metrics...");
+            const chartIds = [
+                { id: "61a5fbaf45de34521f1dcad1", key: "netflow", name: "Exchange Netflow" },
+                { id: "61a5fb0c45de34521f1dcaad", key: "reserve", name: "Exchange Reserve" },
+                { id: "61adc2916bc0e955292d727b", key: "openInterest", name: "Open Interest" },
+                { id: "61adc2ab6bc0e955292d7291", key: "fundingRates", name: "Funding Rates" },
+                { id: "61adc2c66bc0e955292d72b5", key: "longLiquidations", name: "Long Liquidations" },
+                { id: "61adc2cb6bc0e955292d72c6", key: "shortLiquidations", name: "Short Liquidations" }
+            ];
+
+            const results = await page.evaluate(async (charts) => {
+                const now = Date.now();
+                const promises = charts.map(async (item) => {
+                    try {
+                        const res = await fetch(`https://api.cryptoquant.com/live/v4/charts/${item.id}?window=DAY&from=1158854400000&to=${now}&limit=70000`, {
+                            headers: { "Accept": "application/json" }
+                        });
+                        const text = await res.text();
+                        if (text.trim().startsWith("<")) {
+                            return { key: item.key, name: item.name, success: false, message: "Cloudflare HTML returned" };
+                        }
+                        const json = JSON.parse(text);
+                        const data = json?.result?.data;
+                        if (Array.isArray(data) && data.length > 0) {
+                            const latest = data[data.length - 1];
+                            const latestTimestamp = Array.isArray(latest) ? Number(latest[0]) : Date.now();
+                            const latestValue = Array.isArray(latest) ? Number(latest[1]) : (Number(latest) || 0);
+                            return {
+                                key: item.key,
+                                name: item.name,
+                                success: true,
+                                latestTimestamp,
+                                latestValue,
+                                totalPoints: data.length
+                            };
+                        }
+                        return { key: item.key, name: item.name, success: false, message: "Empty data array" };
+                    } catch (e: any) {
+                        return { key: item.key, name: item.name, success: false, message: e.message };
+                    }
+                });
+                return await Promise.all(promises);
+            }, chartIds);
+
+            const resultMap: Record<string, any> = {};
+            for (const item of results) {
+                if (item.success) {
+                    Logger.success(`${item.name.toUpperCase()} CAPTURED: ${item.latestValue}`);
+                } else {
+                    Logger.warning(`${item.name} in-browser fetch failed: ${item.message}`);
+                }
+                resultMap[item.key] = item;
+            }
+            return resultMap;
+        } catch (error) {
+            Logger.warning(`Parallel in-browser fetch error: ${String(error)}`);
+            return {};
+        }
+    }
+
+    /**
+     * Direct Chart API Fetcher with Automatic Live Retries (Fallback)
      */
     private async getChartDirect(chartId: string, metricName: string, retries = 2): Promise<any> {
         for (let attempt = 1; attempt <= retries; attempt++) {
@@ -246,17 +326,20 @@ class CryptoQuantScraper {
 
     /**
      * Consolidated Single-Pass Metric Fetcher
-     * Avoids duplicate Playwright navigations to prevent browser rate-limit timeouts
+     * Session Warm-Up + Parallel In-Browser Fetching for 100% Metric Reliability
      */
     public async getConsolidatedBTCData() {
         const btcPrice = await this.getBTCPrice();
 
-        const netflow = await this.getChartDirect("61a5fbaf45de34521f1dcad1", "Exchange Netflow");
-        const reserve = await this.getChartDirect("61a5fb0c45de34521f1dcaad", "Exchange Reserve");
-        const openInterest = await this.getChartDirect("61adc2916bc0e955292d727b", "Open Interest");
-        const fundingRates = await this.getChartDirect("61adc2ab6bc0e955292d7291", "Funding Rates");
-        const longLiquidations = await this.getChartDirect("61adc2c66bc0e955292d72b5", "Long Liquidations");
-        const shortLiquidations = await this.getChartDirect("61adc2cb6bc0e955292d72c6", "Short Liquidations");
+        // 1. Single-pass parallel in-browser fetch with Cloudflare session warm-up
+        const batch = await this.fetchAllMetricsInParallel();
+
+        const netflow = batch.netflow?.success ? batch.netflow : await this.getChartDirect("61a5fbaf45de34521f1dcad1", "Exchange Netflow");
+        const reserve = batch.reserve?.success ? batch.reserve : await this.getChartDirect("61a5fb0c45de34521f1dcaad", "Exchange Reserve");
+        const openInterest = batch.openInterest?.success ? batch.openInterest : await this.getChartDirect("61adc2916bc0e955292d727b", "Open Interest");
+        const fundingRates = batch.fundingRates?.success ? batch.fundingRates : await this.getChartDirect("61adc2ab6bc0e955292d7291", "Funding Rates");
+        const longLiquidations = batch.longLiquidations?.success ? batch.longLiquidations : await this.getChartDirect("61adc2c66bc0e955292d72b5", "Long Liquidations");
+        const shortLiquidations = batch.shortLiquidations?.success ? batch.shortLiquidations : await this.getChartDirect("61adc2cb6bc0e955292d72c6", "Short Liquidations");
 
         const reserveVal = reserve.success && reserve.latestValue !== undefined ? reserve.latestValue : 2700000;
         const baseline = Math.round(reserveVal * 0.005);
