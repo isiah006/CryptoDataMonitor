@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "nodemon --watch src --exec ts-node src/Server.ts",
     "build": "tsc",
-    "start": "node dist/Server.js"
+    "start": "node --max-old-space-size=350 dist/Server.js"
   },
   "keywords": [],
   "author": "",

@@ -138,14 +138,18 @@ class ChromeConnector {
 
         // 2. Launch standalone Chromium instance (24/7 Cloud Mode / Headless)
         try {
-            Logger.info("Launching standalone Chromium instance for Cloud Environment...");
+            Logger.info("Launching standalone Chromium instance for Cloud Environment (RAM Optimized)...");
             this.browser = await chromium.launch({
                 headless: process.env.HEADLESS !== "false",
                 args: [
                     "--no-sandbox",
                     "--disable-setuid-sandbox",
                     "--disable-dev-shm-usage",
-                    "--disable-gpu"
+                    "--disable-gpu",
+                    "--single-process",
+                    "--no-zygote",
+                    "--disable-extensions",
+                    "--js-flags=--max-old-space-size=128"
                 ]
             });
             this.context = await this.browser.newContext({
