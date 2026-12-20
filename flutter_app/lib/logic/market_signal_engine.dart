@@ -192,18 +192,35 @@ class MarketSignalEngine {
       breakdown.add('Extreme Positive Funding Rate (>+0.03% Greed): -10 pts');
     }
 
-    // 5. LIQUIDATIONS DOMINANCE RATIO TIER (+/- 10 pts)
+    // 5. LIQUIDATIONS DOMINANCE & AGGRESSION TIER (+/- 15 pts)
     final double totLiq = (currentLongLiq ?? 0) + (currentShortLiq ?? 0);
     if (totLiq > 0) {
-      final double longRatio = (currentLongLiq ?? 0) / totLiq;
-      final double shortRatio = (currentShortLiq ?? 0) / totLiq;
-      if (longRatio >= 0.8 && priceChange < 0) {
-        calculatedScore += 10;
-        breakdown.add('Long Flush-Out Completed (80%+ Longs Liquidated into Dip): +10 pts');
-      } else if (shortRatio >= 0.8 && priceChange > 0) {
-        calculatedScore -= 10;
-        breakdown.add('Short Squeeze Spike (80%+ Shorts Liquidated): -10 pts');
+      final double longPct = ((currentLongLiq ?? 0) / totLiq) * 100;
+      final double shortPct = ((currentShortLiq ?? 0) / totLiq) * 100;
+
+      if (shortPct >= 55.0) {
+        // Short Liquidations Dominant (Shorts getting wiped out / Short Squeeze Pressure)
+        if (shortPct >= 75.0) {
+          calculatedScore += 15;
+          breakdown.add('Short Liquidations Heavy Spike (${shortPct.toStringAsFixed(1)}% Shorts Liquidated): +15 pts');
+        } else {
+          calculatedScore += 8;
+          breakdown.add('Short Liquidations Dominant (${shortPct.toStringAsFixed(1)}% Shorts vs ${longPct.toStringAsFixed(1)}% Longs): +8 pts');
+        }
+      } else if (longPct >= 55.0) {
+        // Long Liquidations Dominant (Longs getting wiped out / Dip Flush-out)
+        if (longPct >= 75.0) {
+          calculatedScore -= 15;
+          breakdown.add('Long Liquidations Heavy Spike (${longPct.toStringAsFixed(1)}% Longs Liquidated): -15 pts');
+        } else {
+          calculatedScore -= 8;
+          breakdown.add('Long Liquidations Dominant (${longPct.toStringAsFixed(1)}% Longs vs ${shortPct.toStringAsFixed(1)}% Shorts): -8 pts');
+        }
+      } else {
+        breakdown.add('Liquidations Balanced (${longPct.toStringAsFixed(1)}% Longs | ${shortPct.toStringAsFixed(1)}% Shorts): 0 pts');
       }
+    } else {
+      breakdown.add('Liquidations Neutral / Low Activity: 0 pts');
     }
 
     // 6. ARKHAM WHALE FLOWS TIER (+/- 10 pts)
