@@ -137,4 +137,61 @@ class CryptoQuantApiService {
       ).timeout(const Duration(seconds: 15));
     } catch (_) {}
   }
+
+  static Future<PaperWalletState?> getPaperWallet() async {
+    await loadCustomBaseUrl();
+    try {
+      final cleanBase = baseUrl.endsWith('/') ? baseUrl.substring(0, baseUrl.length - 1) : baseUrl;
+      final response = await http.get(
+        Uri.parse('$cleanBase/cryptoquant/paper-wallet'),
+        headers: await _headers,
+      ).timeout(const Duration(seconds: 10));
+
+      if (response.statusCode == 200) {
+        final json = jsonDecode(response.body);
+        if (json['success'] == true) {
+          return PaperWalletState.fromJson(json['paperWallet']);
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  static Future<PaperWalletState?> manualClosePosition() async {
+    await loadCustomBaseUrl();
+    try {
+      final cleanBase = baseUrl.endsWith('/') ? baseUrl.substring(0, baseUrl.length - 1) : baseUrl;
+      final response = await http.post(
+        Uri.parse('$cleanBase/cryptoquant/manual-close'),
+        headers: await _headers,
+      ).timeout(const Duration(seconds: 10));
+
+      if (response.statusCode == 200) {
+        final json = jsonDecode(response.body);
+        if (json['success'] == true) {
+          return PaperWalletState.fromJson(json['paperWallet']);
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  static Future<PaperWalletState?> resetPaperWallet() async {
+    await loadCustomBaseUrl();
+    try {
+      final cleanBase = baseUrl.endsWith('/') ? baseUrl.substring(0, baseUrl.length - 1) : baseUrl;
+      final response = await http.post(
+        Uri.parse('$cleanBase/cryptoquant/reset-paper-wallet'),
+        headers: await _headers,
+      ).timeout(const Duration(seconds: 10));
+
+      if (response.statusCode == 200) {
+        final json = jsonDecode(response.body);
+        if (json['success'] == true) {
+          return PaperWalletState.fromJson(json['paperWallet']);
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
 }

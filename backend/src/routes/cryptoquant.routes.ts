@@ -21,6 +21,21 @@ router.delete(
 );
 
 router.get(
+    "/paper-wallet",
+    (req, res) => CryptoQuantController.getPaperWallet(req, res)
+);
+
+router.post(
+    "/manual-close",
+    (req, res) => CryptoQuantController.manualClosePaperPosition(req, res)
+);
+
+router.post(
+    "/reset-paper-wallet",
+    (req, res) => CryptoQuantController.resetPaperWallet(req, res)
+);
+
+router.get(
     "/exchange-inflow",
     CryptoQuantController.getExchangeInflow
 );

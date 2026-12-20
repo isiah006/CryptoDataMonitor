@@ -74,6 +74,7 @@ class _CryptoQuantDashboardState extends State<CryptoQuantDashboard> {
   bool _isInitialized = false;
   bool _isLoading = false;
   String? _error;
+  Timer? _autoSyncTimer;
 
   @override
   void initState() {
@@ -81,15 +82,53 @@ class _CryptoQuantDashboardState extends State<CryptoQuantDashboard> {
     _initApp();
   }
 
+  @override
+  void dispose() {
+    _autoSyncTimer?.cancel();
+    super.dispose();
+  }
+
   Future<void> _initApp() async {
     await CryptoQuantApiService.loadCustomBaseUrl();
     await _loadLocalData();
+    _startAutoSyncTimer();
 
     if (mounted) {
       setState(() {
         _isInitialized = true;
       });
     }
+  }
+
+  void _startAutoSyncTimer() {
+    _autoSyncTimer?.cancel();
+    _autoSyncTimer = Timer.periodic(const Duration(seconds: 5), (_) async {
+      await _autoSyncPoll();
+    });
+  }
+
+  Future<void> _autoSyncPoll() async {
+    if (_isLoading) return;
+    try {
+      final cached = await CryptoQuantApiService.getCachedBTCData();
+      if (cached != null && mounted) {
+        if (currentSnapshot == null || cached.timestamp != currentSnapshot!.timestamp || cached.paperWallet != currentSnapshot!.paperWallet) {
+          final newSignal = MarketSignalEngine.analyze(
+            current: cached,
+            previous: previousSnapshot,
+            history: snapshotHistory,
+          );
+          setState(() {
+            if (currentSnapshot != null && cached.timestamp != currentSnapshot!.timestamp) {
+              previousSnapshot = currentSnapshot;
+            }
+            currentSnapshot = cached;
+            signalResult = newSignal;
+          });
+          await _saveToLocal();
+        }
+      }
+    } catch (_) {}
   }
 
   Future<void> _toggleTheme() async {
@@ -451,10 +490,14 @@ class _CryptoQuantDashboardState extends State<CryptoQuantDashboard> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        _buildBotBanner(),
+        const SizedBox(height: 12),
         Text(current.asset, style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.bold)),
         const SizedBox(height: 16),
         if (signalResult != null) _buildSignalCard(signalResult!),
         const SizedBox(height: 16),
+        if (current.paperWallet != null) _buildPaperTradingCard(current.paperWallet!),
+        if (current.paperWallet != null) const SizedBox(height: 16),
         if (current.btcPrice != null) _buildBtcPriceCard(current.btcPrice!, previousSnapshot?.btcPrice),
         const SizedBox(height: 16),
         if (current.coinglassFlows != null) _buildCoinglassCard(current.coinglassFlows!),
@@ -473,6 +516,193 @@ class _CryptoQuantDashboardState extends State<CryptoQuantDashboard> {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildBotBanner() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: Colors.green.withOpacity(0.12),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: Colors.green.withOpacity(0.3)),
+      ),
+      child: const Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(Icons.circle, color: Colors.green, size: 10),
+          SizedBox(width: 8),
+          Text(
+            '🤖 AI BOT ACTIVE - 4-Hour Auto-Fetch & Auto-Trade',
+            style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.green),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPaperTradingCard(PaperWalletState wallet) {
+    final bool isProfit = wallet.realizedPnl >= 0;
+    final colorPnl = isProfit ? Colors.green : Colors.red;
+
+    return Card(
+      color: Theme.of(context).colorScheme.secondaryContainer.withOpacity(0.15),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Row(
+                  children: [
+                    Icon(Icons.bolt, color: Colors.amber, size: 20),
+                    SizedBox(width: 6),
+                    Text('⚡ MICRO-PAPER AUTO-TRADER', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                  ],
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: Colors.amber.withOpacity(0.2),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: const Text(
+                    '\$40.00 PORTFOLIO',
+                    style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.amber),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: _walletStat('Virtual Balance', '\$${wallet.currentBalance.toStringAsFixed(2)} USDT', Colors.blue),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _walletStat('Realized PnL', '${isProfit ? "+" : ""}\$${wallet.realizedPnl.toStringAsFixed(2)} (${wallet.realizedPnlPercent.toStringAsFixed(2)}%)', colorPnl),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _walletStat('Win Rate', '${wallet.winRate.toStringAsFixed(1)}%', Colors.purpleAccent),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            if (wallet.activePosition != null) ...[
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: (wallet.activePosition!.type == 'LONG' ? Colors.green : Colors.red).withOpacity(0.12),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: (wallet.activePosition!.type == 'LONG' ? Colors.green : Colors.red).withOpacity(0.3)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          'ACTIVE POSITION: ${wallet.activePosition!.type}',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w900,
+                            color: wallet.activePosition!.type == 'LONG' ? Colors.green : Colors.red,
+                          ),
+                        ),
+                        Text(
+                          'Risk: \$${wallet.activePosition!.riskAmount.toStringAsFixed(2)}',
+                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Entry: \$${wallet.activePosition!.entryPrice.toStringAsFixed(2)} | TP: \$${wallet.activePosition!.takeProfit.toStringAsFixed(2)} | SL: \$${wallet.activePosition!.stopLoss.toStringAsFixed(2)}',
+                      style: const TextStyle(fontSize: 11),
+                    ),
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        onPressed: () async {
+                          final updated = await CryptoQuantApiService.manualClosePosition();
+                          if (updated != null && mounted) {
+                            setState(() {
+                              currentSnapshot = CryptoQuantModel(
+                                asset: currentSnapshot!.asset,
+                                timestamp: currentSnapshot!.timestamp,
+                                exchangeInflowTotal: currentSnapshot!.exchangeInflowTotal,
+                                exchangeOutflowTotal: currentSnapshot!.exchangeOutflowTotal,
+                                exchangeReserve: currentSnapshot!.exchangeReserve,
+                                openInterest: currentSnapshot!.openInterest,
+                                fundingRates: currentSnapshot!.fundingRates,
+                                longLiquidations: currentSnapshot!.longLiquidations,
+                                shortLiquidations: currentSnapshot!.shortLiquidations,
+                                btcPrice: currentSnapshot!.btcPrice,
+                                arkhamIntelligence: currentSnapshot!.arkhamIntelligence,
+                                coinglassFlows: currentSnapshot!.coinglassFlows,
+                                paperWallet: updated,
+                              );
+                            });
+                          }
+                        },
+                        icon: const Icon(Icons.close, size: 14),
+                        label: const Text('MANUAL CLOSE', style: TextStyle(fontSize: 10)),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ] else ...[
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: Colors.grey.withOpacity(0.1),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: const Text(
+                  '● CASH POSITION - Waiting for 4-Hour Auto-Fetch Signal',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Colors.grey),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _walletStat(String label, String value, Color color) {
+    return Container(
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        color: color.withOpacity(0.08),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: color.withOpacity(0.2)),
+      ),
+      child: Column(
+        children: [
+          Text(label, style: const TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Colors.grey)),
+          const SizedBox(height: 4),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(value, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: color)),
+          ),
+        ],
+      ),
     );
   }
 

@@ -12,6 +12,7 @@ class CryptoQuantModel {
   final BtcPriceData? btcPrice;
   final ArkhamIntelligenceData? arkhamIntelligence;
   final CoinglassFlowData? coinglassFlows;
+  final PaperWalletState? paperWallet;
 
   CryptoQuantModel({
     required this.asset,
@@ -26,6 +27,7 @@ class CryptoQuantModel {
     this.btcPrice,
     this.arkhamIntelligence,
     this.coinglassFlows,
+    this.paperWallet,
   });
 
   factory CryptoQuantModel.fromJson(Map<String, dynamic> json) {
@@ -68,6 +70,10 @@ class CryptoQuantModel {
 
       coinglassFlows: data['coinglassFlows'] != null
           ? CoinglassFlowData.fromJson(data['coinglassFlows'])
+          : null,
+
+      paperWallet: json['paperWallet'] != null
+          ? PaperWalletState.fromJson(json['paperWallet'])
           : null,
     );
   }
@@ -297,5 +303,132 @@ class CoinglassFlowData {
       'flowSummary': flowSummary,
       'timestamp': timestamp,
     };
+  }
+}
+
+class PaperPosition {
+  final String type;
+  final double entryPrice;
+  final double positionSize;
+  final double riskAmount;
+  final double stopLoss;
+  final double takeProfit;
+  final String openedAt;
+
+  PaperPosition({
+    required this.type,
+    required this.entryPrice,
+    required this.positionSize,
+    required this.riskAmount,
+    required this.stopLoss,
+    required this.takeProfit,
+    required this.openedAt,
+  });
+
+  factory PaperPosition.fromJson(Map<String, dynamic> json) {
+    return PaperPosition(
+      type: json['type'] ?? 'LONG',
+      entryPrice: (json['entryPrice'] ?? 0).toDouble(),
+      positionSize: (json['positionSize'] ?? 0).toDouble(),
+      riskAmount: (json['riskAmount'] ?? 0).toDouble(),
+      stopLoss: (json['stopLoss'] ?? 0).toDouble(),
+      takeProfit: (json['takeProfit'] ?? 0).toDouble(),
+      openedAt: json['openedAt'] ?? '',
+    );
+  }
+}
+
+class TradeRecord {
+  final String id;
+  final String type;
+  final double entryPrice;
+  final double exitPrice;
+  final double pnlAmount;
+  final double pnlPercentage;
+  final String result;
+  final String reason;
+  final String timestamp;
+
+  TradeRecord({
+    required this.id,
+    required this.type,
+    required this.entryPrice,
+    required this.exitPrice,
+    required this.pnlAmount,
+    required this.pnlPercentage,
+    required this.result,
+    required this.reason,
+    required this.timestamp,
+  });
+
+  factory TradeRecord.fromJson(Map<String, dynamic> json) {
+    return TradeRecord(
+      id: json['id'] ?? '',
+      type: json['type'] ?? 'LONG',
+      entryPrice: (json['entryPrice'] ?? 0).toDouble(),
+      exitPrice: (json['exitPrice'] ?? 0).toDouble(),
+      pnlAmount: (json['pnlAmount'] ?? 0).toDouble(),
+      pnlPercentage: (json['pnlPercentage'] ?? 0).toDouble(),
+      result: json['result'] ?? 'NEUTRAL',
+      reason: json['reason'] ?? '',
+      timestamp: json['timestamp'] ?? '',
+    );
+  }
+}
+
+class PaperWalletState {
+  final double initialBalance;
+  final double currentBalance;
+  final double realizedPnl;
+  final double realizedPnlPercent;
+  final double winRate;
+  final int totalTrades;
+  final int winTrades;
+  final int lossTrades;
+  final PaperPosition? activePosition;
+  final List<TradeRecord> tradeHistory;
+
+  PaperWalletState({
+    required this.initialBalance,
+    required this.currentBalance,
+    required this.realizedPnl,
+    required this.realizedPnlPercent,
+    required this.winRate,
+    required this.totalTrades,
+    required this.winTrades,
+    required this.lossTrades,
+    this.activePosition,
+    this.tradeHistory = const [],
+  });
+
+  factory PaperWalletState.fromJson(Map<String, dynamic>? json) {
+    if (json == null) {
+      return PaperWalletState(
+        initialBalance: 40.00,
+        currentBalance: 40.00,
+        realizedPnl: 0.00,
+        realizedPnlPercent: 0.00,
+        winRate: 0.00,
+        totalTrades: 0,
+        winTrades: 0,
+        lossTrades: 0,
+      );
+    }
+
+    final rawHistory = (json['tradeHistory'] as List<dynamic>?) ?? [];
+    return PaperWalletState(
+      initialBalance: (json['initialBalance'] ?? 40.00).toDouble(),
+      currentBalance: (json['currentBalance'] ?? 40.00).toDouble(),
+      realizedPnl: (json['realizedPnl'] ?? 0.00).toDouble(),
+      realizedPnlPercent: (json['realizedPnlPercent'] ?? 0.00).toDouble(),
+      winRate: (json['winRate'] ?? 0.00).toDouble(),
+      totalTrades: json['totalTrades'] ?? 0,
+      winTrades: json['winTrades'] ?? 0,
+      lossTrades: json['lossTrades'] ?? 0,
+      activePosition: json['activePosition'] != null
+          ? PaperPosition.fromJson(json['activePosition'])
+          : null,
+      tradeHistory: rawHistory.map((x) => TradeRecord.fromJson(x)).toList(),
+    );
   }
 }
