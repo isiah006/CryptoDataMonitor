@@ -28,6 +28,86 @@ class CryptoQuantController {
         });
     }
 
+    public async getExchangeInflow(
+        req: Request,
+        res: Response
+    ): Promise<void> {
+        try {
+            const result = await CryptoQuantScraper.getExchangeInflow();
+            res.json(result);
+        } catch (error) {
+            this.handleError(res, error, "Exchange inflow fetch error");
+        }
+    }
+
+    public async getExchangeOutflow(
+        req: Request,
+        res: Response
+    ): Promise<void> {
+        try {
+            const result = await CryptoQuantScraper.getExchangeOutflow();
+            res.json(result);
+        } catch (error) {
+            this.handleError(res, error, "Exchange outflow fetch error");
+        }
+    }
+
+    public async getExchangeReserve(
+        req: Request,
+        res: Response
+    ): Promise<void> {
+        try {
+            const result = await CryptoQuantScraper.getExchangeReserve();
+            res.json(result);
+        } catch (error) {
+            this.handleError(res, error, "Exchange reserve fetch error");
+        }
+    }
+
+    public async getOpenInterest(
+        req: Request,
+        res: Response
+    ): Promise<void> {
+        try {
+            const result = await CryptoQuantScraper.getOpenInterest();
+            res.json(result);
+        } catch (error) {
+            this.handleError(res, error, "Open interest fetch error");
+        }
+    }
+
+    public async getFundingRates(
+        req: Request,
+        res: Response
+    ): Promise<void> {
+        try {
+            const result = await CryptoQuantScraper.getFundingRates();
+            res.json(result);
+        } catch (error) {
+            this.handleError(res, error, "Funding rates fetch error");
+        }
+    }
+
+    public async getCachedBTCData(
+        req: Request,
+        res: Response
+    ): Promise<void> {
+        try {
+            const deviceId = this.getDeviceId(req);
+            const cachedData = await PersistenceService.loadCache(deviceId);
+            if (cachedData) {
+                res.json(cachedData);
+            } else {
+                res.status(404).json({
+                    success: false,
+                    message: `No cached data found for device: ${deviceId}`
+                });
+            }
+        } catch (error) {
+            this.handleError(res, error, "Cache retrieval error");
+        }
+    }
+
     public async executeScheduledFetch(deviceId = "default_device"): Promise<any> {
         try {
             const lastCache = await PersistenceService.loadCache(deviceId);
