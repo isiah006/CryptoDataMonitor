@@ -10,10 +10,12 @@ class CryptoQuantController {
 
     private getDeviceId(req: Request): string {
         const headerId = req.headers["x-device-id"];
+        let deviceId = "default_device";
         if (typeof headerId === "string" && headerId.trim().length > 0) {
-            return headerId.trim();
+            deviceId = headerId.trim();
         }
-        return "default_device";
+        PersistenceService.registerDevice(deviceId);
+        return deviceId;
     }
 
     private handleError(

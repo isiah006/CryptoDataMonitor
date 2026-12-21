@@ -56,6 +56,48 @@ class PersistenceService {
             Logger.error(`Failed to clear backend storage for device: ${deviceId || "default"}`);
         }
     }
+
+    private getDevicesFilePath(): string {
+        return path.join(STORAGE_DIR, "registered_devices.json");
+    }
+
+    public async registerDevice(deviceId?: string): Promise<void> {
+        const cleanId = (deviceId || "default_device").trim();
+        if (!cleanId) return;
+
+        try {
+            await this.ensureStorageExists();
+            const file = this.getDevicesFilePath();
+            let devices: string[] = ["default_device"];
+
+            if (await fs.pathExists(file)) {
+                devices = await fs.readJson(file);
+            }
+
+            if (!devices.includes(cleanId)) {
+                devices.push(cleanId);
+                await fs.writeJson(file, devices, { spaces: 2 });
+                Logger.info(`Registered new active device ID: ${cleanId}`);
+            }
+        } catch (error) {
+            Logger.error(`Failed to register device ID: ${cleanId}`);
+        }
+    }
+
+    public async getRegisteredDevices(): Promise<string[]> {
+        try {
+            await this.ensureStorageExists();
+            const file = this.getDevicesFilePath();
+            if (await fs.pathExists(file)) {
+                const devices = await fs.readJson(file);
+                if (Array.isArray(devices) && devices.length > 0) {
+                    return devices;
+                }
+            }
+        } catch (_) {}
+
+        return ["default_device"];
+    }
 }
 
 export default new PersistenceService();

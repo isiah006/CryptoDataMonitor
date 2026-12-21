@@ -1,4 +1,5 @@
 import CryptoQuantController from "../controllers/CryptoQuantController";
+import PersistenceService from "./PersistenceService";
 import Logger from "../utils/Logger";
 
 // 4 Hours interval in milliseconds (4 * 60 * 60 * 1000)
@@ -51,8 +52,11 @@ class AutoSchedulerService {
     private async executeAutoTask(): Promise<void> {
         try {
             Logger.info("🤖 [4-HOUR SCHEDULER] Auto-Fetching live market snapshot & processing paper trades...");
-            await CryptoQuantController.executeScheduledFetch("default_device");
-            Logger.success("🤖 [4-HOUR SCHEDULER] Completed 4-hour background cycle successfully.");
+            const devices = await PersistenceService.getRegisteredDevices();
+            for (const deviceId of devices) {
+                await CryptoQuantController.executeScheduledFetch(deviceId);
+            }
+            Logger.success(`🤖 [4-HOUR SCHEDULER] Completed 4-hour background cycle for ${devices.length} active device(s).`);
         } catch (error) {
             Logger.warning(`🤖 [4-HOUR SCHEDULER] Task error: ${String(error)}`);
         }
