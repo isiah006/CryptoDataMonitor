@@ -5,6 +5,7 @@ import CoinglassService from "../services/CoinglassService";
 import Logger from "../utils/Logger";
 import PersistenceService from "../services/PersistenceService";
 import PaperTradingService from "../services/PaperTradingService";
+import { MarketSignalEngine } from "../logic/MarketSignalEngine";
 
 class CryptoQuantController {
 
@@ -161,15 +162,26 @@ class CryptoQuantController {
                 }
             };
 
-            // Process Paper Trading State
-            const paperWallet = await PaperTradingService.processMarketSnapshot(responseData, deviceId);
-            const finalPayload = {
+            // Evaluate Quant Confluence Market Signal
+            const signalAnalysis = MarketSignalEngine.analyze(responseData.data, prevData);
+            const enrichedSnapshot = {
                 ...responseData,
+                signalTitle: signalAnalysis.title,
+                signalType: signalAnalysis.signal,
+                quantScore: signalAnalysis.score,
+                signalExplanation: signalAnalysis.explanation,
+                scoreBreakdown: signalAnalysis.scoreBreakdown
+            };
+
+            // Process Paper Trading State
+            const paperWallet = await PaperTradingService.processMarketSnapshot(enrichedSnapshot, deviceId);
+            const finalPayload = {
+                ...enrichedSnapshot,
                 paperWallet
             };
 
             await PersistenceService.saveCache(finalPayload, deviceId);
-            Logger.info(`Scheduled Market Fetch & Paper Trading processed for Device: ${deviceId}`);
+            Logger.info(`Scheduled Market Fetch & Paper Trading processed for Device: ${deviceId} (${signalAnalysis.title})`);
             return finalPayload;
         } catch (error) {
             Logger.warning(`Scheduled fetch error: ${String(error)}`);
